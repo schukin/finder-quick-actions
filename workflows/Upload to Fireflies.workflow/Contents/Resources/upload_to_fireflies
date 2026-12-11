@@ -137,8 +137,8 @@ def start_tunnel(port):
     """Start ngrok for the local port; return (process, public https URL)."""
     if not os.path.exists(NGROK):
         fail("ngrok isn't installed at %s." % NGROK)
-    proc = subprocess.Popen([NGROK, "http", "127.0.0.1:%d" % port, "-bind-tls=true",
-                             "-log=stdout", "-log-format=json"],
+    proc = subprocess.Popen([NGROK, "http", "127.0.0.1:%d" % port, "--scheme", "https",
+                             "--log", "stdout", "--log-format", "json"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     url, error, found = None, None, threading.Event()
 
