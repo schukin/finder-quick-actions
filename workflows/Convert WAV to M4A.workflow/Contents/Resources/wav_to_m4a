@@ -1,0 +1,47 @@
+#!/bin/zsh
+# Convert WAV files to AAC .m4a next to the original, then move the WAV to the Trash.
+# The WAV is only trashed after the new file is verified to have the same duration.
+emulate -L zsh
+setopt null_glob
+
+BITRATE=64000   # AAC bits per second; matches the existing DJI .m4a files (mono 48 kHz)
+converted=0
+failed=()
+
+duration() { afinfo "$1" 2>/dev/null | awk '/estimated duration/ {print $3}' }
+
+for src in "$@"; do
+  [[ -f "$src" ]] || continue
+  [[ "${src:e:l}" == "wav" ]] || { failed+=("${src:t} (not a WAV)"); continue }
+
+  dst="${src:r}.m4a"
+  n=2
+  while [[ -e "$dst" ]]; do dst="${src:r} $n.m4a"; (( n++ )); done
+  tmp="${dst:r}.converting.m4a"
+
+  if ! afconvert -f m4af -d aac -b $BITRATE "$src" "$tmp" 2>/dev/null; then
+    rm -f "$tmp"; failed+=("${src:t} (conversion error)"); continue
+  fi
+
+  a=$(duration "$src"); b=$(duration "$tmp")
+  if [[ -z "$a" || -z "$b" ]] || (( b < a - 1 || b > a + 1 )); then
+    rm -f "$tmp"; failed+=("${src:t} (duration mismatch)"); continue
+  fi
+
+  mv "$tmp" "$dst"
+  # Keep the original recording dates on the new file.
+  touch -r "$src" "$dst"
+  SetFile -d "$(GetFileInfo -d "$src")" "$dst" 2>/dev/null
+
+  if trash "$src" 2>/dev/null; then
+    (( converted++ ))
+  else
+    failed+=("${src:t} (converted, but could not trash WAV)")
+  fi
+done
+
+msg="Converted $converted file(s)"
+(( ${#failed} )) && msg+="; failed: ${(j:, :)failed}"
+osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Convert WAV to M4A"' -e 'end run' "$msg"
+echo "$msg"
+(( ${#failed} == 0 ))

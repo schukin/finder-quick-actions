@@ -1,0 +1,57 @@
+#!/bin/zsh
+# Join two or more WAV or M4A files into one, ordered by filename (DJI names are timestamps).
+# Lossless: audio is copied, not re-encoded. All files must share the same type and format.
+# Originals are left untouched.
+emulate -L zsh
+FFMPEG=/opt/homebrew/bin/ffmpeg
+FFPROBE=/opt/homebrew/bin/ffprobe
+
+notify() {
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Join Audio"' -e 'end run' "$1"
+  echo "$1"
+}
+probe() { $FFPROBE -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels -of csv=p=0 "$1" }
+dur()   { $FFPROBE -v error -show_entries format=duration -of csv=p=0 "$1" }
+
+files=()
+for f in "$@"; do [[ -f "$f" && "${f:e:l}" == (wav|m4a) ]] && files+=("$f"); done
+(( ${#files} >= 2 )) || { notify "Select at least two WAV or M4A files."; exit 1 }
+
+files=(${(o)files})   # sort by full path, i.e. by timestamped filename within a folder
+dirs=(${(u)files:h})
+(( ${#dirs} == 1 )) || { notify "All files must be in the same folder."; exit 1 }
+exts=(${(u)${files:e}:l})
+(( ${#exts} == 1 )) || { notify "Can't mix WAV and M4A; convert them to one type first."; exit 1 }
+
+case $exts[1] in
+  wav) muxargs=(-f wav -rf64 auto) ;;
+  m4a) muxargs=(-f ipod -movflags +faststart) ;;
+esac
+
+fmt=$(probe "$files[1]"); total=0
+for f in $files; do
+  [[ "$(probe "$f")" == "$fmt" ]] || { notify "Format mismatch: ${f:t} differs from ${files[1]:t}."; exit 1 }
+  (( total += $(dur "$f") ))
+done
+
+out="${files[1]:r}_joined.${files[1]:e}"
+n=2; while [[ -e "$out" ]]; do out="${files[1]:r}_joined $n.${files[1]:e}"; (( n++ )); done
+tmp="${out:r}.joining.${exts[1]}"
+list=$(mktemp -t joinaudio)
+for f in $files; do print -r -- "file '${f//\'/\'\\\'\'}'" >> "$list"; done
+
+if ! $FFMPEG -nostdin -v error -f concat -safe 0 -i "$list" -map 0:a -c copy $muxargs -y "$tmp"; then
+  rm -f "$list" "$tmp"; notify "ffmpeg failed while joining."; exit 1
+fi
+rm -f "$list"
+
+# AAC adds a few ms of padding per file, so allow a little slack per input.
+got=$(dur "$tmp"); slack=$(( 1 + 0.05 * ${#files} ))
+if [[ -z "$got" ]] || (( got < total - slack || got > total + slack )); then
+  rm -f "$tmp"; notify "Joined file length didn't match the inputs; nothing saved."; exit 1
+fi
+
+mv "$tmp" "$out"
+touch -r "$files[1]" "$out"
+SetFile -d "$(GetFileInfo -d "$files[1]")" "$out" 2>/dev/null
+notify "Joined ${#files} files into ${out:t}"
