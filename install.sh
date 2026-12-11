@@ -6,6 +6,13 @@ dest="$HOME/Library/Services"
 mkdir -p "$dest"
 for wf in workflows/*.workflow; do
   rsync -a --delete "$wf/" "$dest/${wf:t}/"
+  # Copied bundles (unlike ones saved from Automator) start disabled in Finder's
+  # context menu; enable them the way System Settings > Keyboard Shortcuts > Services does.
+  defaults write pbs NSServicesStatus -dict-add "\"(null) - ${wf:t:r} - runWorkflowAsService\"" \
+    '<dict><key>presentation_modes</key><dict>
+       <key>ContextMenu</key><true/><key>FinderPreview</key><true/>
+       <key>ServicesMenu</key><true/><key>TouchBar</key><false/>
+     </dict></dict>'
   echo "Installed ${wf:t:r}"
 done
 /System/Library/CoreServices/pbs -update
